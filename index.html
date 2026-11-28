@@ -138,9 +138,10 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const SYNC_KEYS = ["hist", "chlog", "seen", "fav"];   // ログイン中はアカウントに保存して、ほかのパソコンとそろえるもの
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem("dh_" + k) || "[]"); } catch (e) { return []; } },
-  set(k, v) { try { localStorage.setItem("dh_" + k, JSON.stringify(v)); } catch (e) {} },
+  set(k, v) { try { localStorage.setItem("dh_" + k, JSON.stringify(v)); } catch (e) {} if (SYNC_KEYS.includes(k)) cloudPush(); },
 };
 // 埋め込みの方式。「CMなしモード」がオンのブラウザでは、YouTubeにログイン中のアカウント（プレミアム）で再生する。
 // オフにするとログイン情報を使わない方式（CMが出る）になる。設定はこのブラウザだけに保存される。
@@ -158,7 +159,81 @@ if (!PREF) PREF = (store.get("chlog").length || store.get("hist").length) ? Obje
 let PS = {};
 function prefSets() { PS = { like: new Set(PREF.like), less: new Set(PREF.less), hideG: new Set(PREF.hideG), fav: new Set(PREF.fav), hideC: new Set(PREF.hideC) }; }
 prefSets();
-function savePref() { delete PREF.fresh; try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {} prefSets(); prepare(); taste = null; }
+function savePref() { delete PREF.fresh; try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {} prefSets(); prepare(); taste = null; cloudPush(); }
+// ---- Googleログイン：履歴・登録チャンネル・このみの設定をアカウントごとに保存する（Firebase） ----
+// 保存するのは、見た動画のID・チャンネルのID・このみの設定だけ。名前やメールアドレスは保存しない。
+const FB_CONFIG = { apiKey: "AIzaSyAklTOpnNPaIuSqbgf4mkkxZFJcqPECeIo", authDomain: "kidstube-bd4e0.firebaseapp.com", projectId: "kidstube-bd4e0", storageBucket: "kidstube-bd4e0.firebasestorage.app", messagingSenderId: "965651496049", appId: "1:965651496049:web:4e34698a98171c73ea2fd0" };   // ページに埋め込む前提の公開用の識別子（秘密の鍵ではない）
+const FB_VER = "10.14.1";
+let fbUser = null, fbState = FB_CONFIG ? "loading" : "off", fbStart = null, fbJustIn = false, fbPushT = 0, fbDirty = false;
+const fbDoc = () => firebase.firestore().collection("users").doc(fbUser.uid);
+function fbInit() {
+  if (!FB_CONFIG) return Promise.reject(new Error("off"));
+  if (!fbStart) fbStart = ["app", "auth", "firestore"].reduce((pr, n) => pr.then(() => new Promise((res, rej) => { const sc = el("script"); sc.src = "https://www.gstatic.com/firebasejs/" + FB_VER + "/firebase-" + n + "-compat.js"; sc.onload = res; sc.onerror = () => rej(new Error("load")); document.head.appendChild(sc); })), Promise.resolve())
+    .then(() => { firebase.initializeApp(FB_CONFIG); firebase.auth().onAuthStateChanged(fbOnAuth); })
+    .catch(e => { fbState = "error"; fbStart = null; fbDraw(); throw e; });
+  return fbStart;
+}
+function fbOnAuth(u) {
+  fbUser = u || null; fbState = u ? "in" : "out"; fbDraw();
+  if (u) cloudPull(fbJustIn); fbJustIn = false;
+}
+const cloudData = () => { const d = { pref: Object.assign({}, PREF), at: Date.now() }; delete d.pref.fresh; SYNC_KEYS.forEach(k => d[k] = store.get(k)); return d; };
+function cloudPushNow() { clearTimeout(fbPushT); fbDirty = false; if (!fbUser) return Promise.resolve(); return fbDoc().set(cloudData()).catch(() => { fbDirty = true; }); }
+function cloudPush() { if (!fbUser) return; fbDirty = true; clearTimeout(fbPushT); fbPushT = setTimeout(cloudPushNow, 2500); }
+// アカウントの内容を読みこむ。merge＝ログインした直後だけ、このパソコンにあった履歴と合わせる（ふだんはアカウント側を正とする）
+function cloudPull(merge) {
+  if (!fbUser || fbDirty) return Promise.resolve();
+  return fbDoc().get().then(snap => {
+    const d = snap.exists ? snap.data() : null, before = JSON.stringify(cloudData(), (k, v) => k === "at" ? 0 : v);
+    if (d) {
+      const uniq = a => a.filter((x, i) => a.indexOf(x) === i);
+      SYNC_KEYS.forEach(k => {
+        const c = Array.isArray(d[k]) ? d[k] : [], l = merge ? store.get(k) : [];
+        const v = k === "chlog" ? c.concat(l).slice(0, 300) : uniq(c.concat(l)).slice(0, k === "hist" ? 200 : 2000);
+        try { localStorage.setItem("dh_" + k, JSON.stringify(v)); } catch (e) {}
+      });
+      if (d.pref && typeof d.pref === "object" && !(merge && !PREF.legacy && !PREF.fresh && d.pref.legacy)) {
+        PREF = Object.assign(blankPref(), d.pref); try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {}
+      }
+    }
+    const after = JSON.stringify(cloudData(), (k, v) => k === "at" ? 0 : v);
+    if (after !== before) { prefSets(); prepare(); taste = null; if (!document.body.classList.contains("watching")) route(); else nav(); }
+    if (!d || merge) cloudPushNow();
+  }).catch(() => {});
+}
+function fbSignIn() {
+  return fbInit().then(() => { fbJustIn = true; return firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()); })
+    .catch(e => { fbJustIn = false; if (e && /popup-closed|cancelled-popup/.test(e.code || "")) return; alert("ログインできませんでした。もういちど ためしてください。" + (e && e.code ? "（" + e.code + "）" : "")); });
+}
+// ログアウト：アカウントに保存してから、このパソコンの履歴と設定を空にする（次に使う人とまざらないように）
+function fbSignOut() {
+  if (!fbUser) return;
+  cloudPushNow().then(() => firebase.auth().signOut()).then(() => {
+    SYNC_KEYS.concat("pref").forEach(k => { try { localStorage.removeItem("dh_" + k); } catch (e) {} });
+    location.hash = "#/"; location.reload();
+  });
+}
+function fbDraw() {
+  const me = document.querySelector("a.me"); if (!me) return;
+  if (fbUser && fbUser.photoURL) { const i = el("img"); i.src = fbUser.photoURL; i.alt = ""; i.referrerPolicy = "no-referrer"; i.style.cssText = "width:32px;height:32px;border-radius:50%"; me.replaceChildren(i); me.style.background = "none"; }
+  else { me.textContent = fbUser ? (fbUser.displayName || "K").slice(0, 1) : "K"; me.style.background = ""; }
+  const box = $("acct"); if (box) acctBox(box);
+}
+function acctBox(box) {
+  box.replaceChildren();
+  if (fbState === "off") return;
+  const r = el("div", "row");
+  if (fbState === "in") {
+    const b = el("button", "pill off", "ログアウト"); b.onclick = () => { if (confirm("ログアウトします。このパソコンの履歴と設定は空になります（アカウントには残ります）。")) fbSignOut(); };
+    r.append(el("div", "n", (fbUser.displayName || "Googleアカウント") + " でログイン中"), b);
+    box.append(el("h2", "sec", "アカウント"), el("p", "note", "履歴・登録チャンネル・このみの設定は、このアカウントに保存されます。ほかのパソコンでも同じアカウントでログインすると、同じ内容になります。"), r);
+  } else {
+    const b = el("button", "pill", fbState === "loading" ? "よみこみ中…" : "Googleでログイン"); b.disabled = fbState === "loading"; b.onclick = fbSignIn;
+    r.append(el("div", "n", "ログインしていません"), b);
+    box.append(el("h2", "sec", "アカウント"), el("p", "note", "Googleアカウントでログインすると、履歴・登録チャンネル・このみの設定がアカウントに保存され、ほかのパソコンでも同じ内容で使えます。ログインしなくても使えます（その場合は、このパソコンだけに保存されます）。"), r);
+  }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cloudPull(false); else if (fbDirty) cloudPushNow(); });
 const PAGE = 48;
 
 function load(file) {
@@ -326,7 +401,7 @@ function home(genre) {
   m.append(chips);
   if (!genre && PREF.fresh) {
     const h = el("div", "hello"); const b = el("button", "pill", "えらぶ"); b.onclick = () => location.hash = "#/settings";
-    h.append(el("span", "", "はじめての人へ：すきなジャンルやチャンネルをえらぶと、おすすめがこの家むけに変わります。"), b); m.append(h);
+    h.append(el("span", "", "はじめての人へ：すきなジャンルやチャンネルをえらぶと、おすすめがこの家むけに変わります。" + (FB_CONFIG ? "Googleでログインすると、ほかのパソコンでも同じ内容で使えます。" : "")), b); m.append(h);
   }
   const pool = genre ? V.filter(v => v.ch.genre === genre) : V;
   const longs = mix(pool.filter(v => !v.short), 1), shorts = mix(pool.filter(v => v.short), 2);
@@ -617,8 +692,9 @@ function settingsPage() {
     PREF.fav = ALLCH.filter(c => c.pick === 2).map(c => c.id);
   };
   const draw = () => {
-    box.replaceChildren(el("h2", "sec", "このみの設定"));
-    box.append(el("p", "note", "ここで選んだ内容は、このブラウザ（このパソコン）だけに保存されます。ほかの家やほかのパソコンには影響しません。" + (PREF.legacy ? " いまは「はじめのおすすめ設定」です。下で何か変えると、この家の設定に切りかわります。" : "")));
+    const ac = el("div"); ac.id = "acct"; acctBox(ac);
+    box.replaceChildren(ac, el("h2", "sec", "このみの設定"));
+    box.append(el("p", "note", (fbUser ? "ここで選んだ内容は、ログイン中のアカウントに保存されます。ほかの家やほかのアカウントには影響しません。" : "ここで選んだ内容は、このブラウザ（このパソコン）だけに保存されます。ほかの家やほかのパソコンには影響しません。") + (PREF.legacy ? " いまは「はじめのおすすめ設定」です。下で何か変えると、この家の設定に切りかわります。" : "")));
     // ジャンル
     box.append(el("h2", "sec", "ジャンル"));
     all.forEach(g => {
@@ -760,7 +836,7 @@ function goHome(e) {
 document.querySelector(".logo").onclick = goHome;
 window.addEventListener("hashchange", route);
 // 許可リストと動画データは毎回最新を読み込む
-Promise.all([load("channels.js"), load("videos.js"), load("trends.js")]).then(() => { prepare(); route(); });
+Promise.all([load("channels.js"), load("videos.js"), load("trends.js")]).then(() => { prepare(); route(); if (FB_CONFIG) fbInit().catch(() => {}); });
 </script>
 </body>
 </html>
