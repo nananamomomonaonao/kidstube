@@ -108,6 +108,16 @@
   .chrow a:hover { background:var(--bg2); }
   .chrow .ava { width:88px; height:88px; margin:0 auto 8px; display:block; }
   .chrow .t { font-size:14px; line-height:20px; }
+  /* 設定・追加されたチャンネル */
+  .set { max-width:860px; }
+  .set .row { display:flex; align-items:center; gap:12px; padding:8px 4px; border-bottom:1px solid var(--bg2); min-width:0; }
+  .set .row .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .set .row .n small { color:var(--sub); margin-left:8px; }
+  .set select, .set input[type=search] { height:36px; border-radius:8px; border:1px solid var(--hover); background:var(--bg2); color:var(--ink); padding:0 10px; font:inherit; }
+  .set input[type=search] { width:100%; max-width:420px; }
+  .set .pill { height:32px; padding:0 12px; }
+  .set .note { color:var(--sub); line-height:22px; margin:0 0 12px; }
+  .hello { background:var(--bg2); border-radius:12px; padding:14px 16px; margin:12px 0; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
   @media (max-width:800px) { nav { display:none; } body.open nav { display:block; width:240px; padding:12px; box-shadow:0 0 40px rgba(0,0,0,.6); } main, body.wide main { margin-left:0; padding:0 12px 60px; } .logo b { display:none; } .mic, .me { display:none; } }
 </style>
 </head>
@@ -137,14 +147,28 @@ const store = {
 // 何も設定していないブラウザではオン（YouTube本体をブロックしない運用になったため）。
 const premium = () => { try { return localStorage.getItem("dh_premium") !== "0"; } catch (e) { return true; } };
 const EMBED = () => premium() ? "https://www.youtube.com/embed/" : "https://www.youtube-nocookie.com/embed/";
-let CH = [], chById = {}, V = [], vById = {}, byCh = {}, GENRES = [];
+let CH = [], chById = {}, V = [], vById = {}, byCh = {}, GENRES = [], ALLCH = [];
+// ---- このブラウザ（＝この家）のこのみ設定 ----
+// like: 多めに出すジャンル / less: 少なめにするジャンル / hideG: 出さないジャンル / fav: とくに好きなチャンネル / hideC: 出さないチャンネル
+// legacy: はじめのおすすめ設定（女の子むけ・ものづくり多め）をそのまま使う。設定が無く履歴のあるブラウザもこの扱い。
+const REQUEST_URL = "";   // チャンネル追加のおねがいフォーム（用意できたら入れる）
+const blankPref = () => ({ like: [], less: [], hideG: [], fav: [], hideC: [] });
+let PREF = (() => { try { const p = JSON.parse(localStorage.getItem("dh_pref") || "null"); if (p && typeof p === "object" && !Array.isArray(p)) return Object.assign(blankPref(), p); } catch (e) {} return null; })();
+if (!PREF) PREF = (store.get("chlog").length || store.get("hist").length) ? Object.assign(blankPref(), { legacy: true }) : Object.assign(blankPref(), { fresh: true });
+let PS = {};
+function prefSets() { PS = { like: new Set(PREF.like), less: new Set(PREF.less), hideG: new Set(PREF.hideG), fav: new Set(PREF.fav), hideC: new Set(PREF.hideC) }; }
+prefSets();
+function savePref() { delete PREF.fresh; try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {} prefSets(); prepare(); taste = null; }
 const PAGE = 48;
 
 function load(file) {
   return new Promise(res => { const s = el("script"); s.src = file + "?t=" + Date.now(); s.onload = s.onerror = res; document.body.appendChild(s); });
 }
 function prepare() {
-  CH = (window.CHANNELS || []).filter(c => /^UC[\w-]{22}$/.test(c.id));
+  chById = {}; V = []; vById = {}; byCh = {}; EXTV = [];
+  ALLCH = (window.CHANNELS || []).filter(c => /^UC[\w-]{22}$/.test(c.id));
+  CH = ALLCH.filter(c => !PS.hideC.has(c.id) && !PS.hideG.has(c.genre));      // この家で「出さない」にしたものを除く
+  const hiddenNames = new Set(ALLCH.filter(c => !CH.includes(c)).map(c => c.name));
   CH.forEach(c => chById[c.id] = c);
   const used = new Set(CH.map(c => c.genre));
   GENRES = (window.GENRES || []).filter(g => used.has(g));
@@ -159,7 +183,7 @@ function prepare() {
   const byName = {}; CH.forEach(c => byName[c.name] = c);
   TR = (window.TRENDS || []).map(t => {
     let re = null; try { re = t.kw ? new RegExp(t.kw, "i") : null; } catch (e) {}
-    const picked = (t.videos || []).map(x => {
+    const picked = (t.videos || []).filter(x => !hiddenNames.has(x.by)).map(x => {
       if (vById[x.id]) { vById[x.id].trend = t.name; return vById[x.id]; }
       // 投稿者が許可チャンネルなら、そのチャンネルの動画として扱う（古くて一覧に無かっただけ）
       const known = byName[x.by];
@@ -169,7 +193,8 @@ function prepare() {
     return { name: t.name, kind: t.kind || "", about: t.about || "", re, picked };
   });
 }
-let TR = [], EXTV = [];
+let TR = [];
+var EXTV = [];
 // その流行の動画：個別に選んだもの＋許可チャンネルの動画でタイトルが当たるもの（再生数の多い順）
 function trendVideos(t) {
   const have = new Set(t.picked.map(v => v.id));
@@ -246,9 +271,15 @@ function readTaste() {
 }
 function weight(v) {
   if (!taste) readTaste();
-  let w = (GENRE_W[v.ch.genre] || 1) * (v.ch.pick === 2 ? FAV_W : v.ch.pick ? PICK_W : 1);
-  if (TITLE_RE.test(v.title)) w *= TITLE_W;
-  if (FAV_RE.test(v.title)) w *= FAV_TITLE_W;
+  let w;
+  if (PREF.legacy) {
+    w = (GENRE_W[v.ch.genre] || 1) * (v.ch.pick === 2 ? FAV_W : v.ch.pick ? PICK_W : 1);
+    if (TITLE_RE.test(v.title)) w *= TITLE_W;
+    if (FAV_RE.test(v.title)) w *= FAV_TITLE_W;
+  } else {
+    // この家で選んだこのみ：すきなジャンルは多め、すくなめは少なめ、すきなチャンネルは強く
+    w = (PS.like.has(v.ch.genre) ? 1.7 : PS.less.has(v.ch.genre) ? 0.45 : 1) * (PS.fav.has(v.ch.id) ? FAV_W : 1);
+  }
   // 履歴が少ないうちは控えめに、10本ほど見たらしっかり効かせる
   const k = Math.min(1, taste.n / 10);
   w *= 1 + k * (6 * (taste.ch[v.ch.id] || 0) + 2.5 * (taste.g[v.ch.genre] || 0));
@@ -293,6 +324,10 @@ function home(genre) {
   const chips = el("div", "chips");
   ["すべて", ...GENRES].forEach(g => { const b = el("button", "chip" + ((genre || "すべて") === g ? " on" : ""), g); b.onclick = () => location.hash = g === "すべて" ? "#/" : "#/cat/" + encodeURIComponent(g); chips.append(b); });
   m.append(chips);
+  if (!genre && PREF.fresh) {
+    const h = el("div", "hello"); const b = el("button", "pill", "えらぶ"); b.onclick = () => location.hash = "#/settings";
+    h.append(el("span", "", "はじめての人へ：すきなジャンルやチャンネルをえらぶと、おすすめがこの家むけに変わります。"), b); m.append(h);
+  }
   const pool = genre ? V.filter(v => v.ch.genre === genre) : V;
   const longs = mix(pool.filter(v => !v.short), 1), shorts = mix(pool.filter(v => v.short), 2);
   if (!pool.length) {
@@ -326,7 +361,7 @@ function home(genre) {
     }
     // あたらしく入ったチャンネル（追加から4週間）
     const fresh = CH.filter(c => c.added && Date.now() - Date.parse(c.added) < 28 * 864e5);
-    if (fresh.length) m.append(el("h2", "sec", "あたらしく入ったチャンネル"), chRow(fresh.slice(0, 16)));
+    if (fresh.length) { const h = el("h2", "sec"), a = el("a", "", "あたらしく入ったチャンネル ›"); a.href = "#/new"; h.append(a); m.append(h, chRow(fresh.slice().sort((x, y) => x.added < y.added ? 1 : -1).slice(0, 16))); }
     // あたらしい出会い：まだ見たことのないチャンネルから、カテゴリをばらけさせて出す
     const meet = discover(longs, 8);
     if (meet.length) { const g = el("div", "grid"); g.append(...meet.map(v => card(v))); m.append(el("h2", "sec", "あたらしい出会い"), g); const sp = el("div"); sp.style.height = "36px"; m.append(sp); }
@@ -571,6 +606,80 @@ function histPage() {
   const vs = store.get("hist").map(i => vById[i]).filter(Boolean), m = $("main");
   m.replaceChildren(el("h2", "sec", "履歴"), vs.length ? videoGrid(vs) : el("p", "empty", "まだ見た動画がありません"));
 }
+// ---- このみの設定 ----
+function settingsPage() {
+  const m = $("main"), box = el("div", "set"); m.replaceChildren(box);
+  const all = (window.GENRES || []).filter(g => ALLCH.some(c => c.genre === g));
+  const custom = () => {      // はじめのおすすめ設定から、この家の設定に切りかえる（いまの傾向を引きつぐ）
+    if (!PREF.legacy) return;
+    delete PREF.legacy;
+    PREF.like = all.filter(g => (GENRE_W[g] || 1) >= 1.8); PREF.less = all.filter(g => (GENRE_W[g] || 1) <= 0.6);
+    PREF.fav = ALLCH.filter(c => c.pick === 2).map(c => c.id);
+  };
+  const draw = () => {
+    box.replaceChildren(el("h2", "sec", "このみの設定"));
+    box.append(el("p", "note", "ここで選んだ内容は、このブラウザ（このパソコン）だけに保存されます。ほかの家やほかのパソコンには影響しません。" + (PREF.legacy ? " いまは「はじめのおすすめ設定」です。下で何か変えると、この家の設定に切りかわります。" : "")));
+    // ジャンル
+    box.append(el("h2", "sec", "ジャンル"));
+    all.forEach(g => {
+      const r = el("div", "row"), sel = el("select");
+      const cur = PREF.hideG.includes(g) ? "hide" : PREF.legacy ? ((GENRE_W[g] || 1) >= 1.8 ? "like" : (GENRE_W[g] || 1) <= 0.6 ? "less" : "") : PREF.like.includes(g) ? "like" : PREF.less.includes(g) ? "less" : "";
+      [["like", "すき（多めに出す）"], ["", "ふつう"], ["less", "すくなめ"], ["hide", "出さない"]].forEach(o => { const op = el("option", "", o[1]); op.value = o[0]; op.selected = o[0] === cur; sel.append(op); });
+      sel.onchange = () => {
+        custom();
+        ["like", "less", "hideG"].forEach(k => PREF[k] = PREF[k].filter(x => x !== g));
+        if (sel.value) PREF[sel.value === "hide" ? "hideG" : sel.value].push(g);
+        savePref(); draw(); nav();
+      };
+      const n = el("div", "n", g); n.append(el("small", "", ALLCH.filter(c => c.genre === g).length + " チャンネル"));
+      r.append(n, sel); box.append(r);
+    });
+    // チャンネル
+    const chRowS = (c, btns) => { const r = el("div", "row"), n = el("div", "n", c.name); n.append(el("small", "", c.genre)); r.append(img(c.avatar, "ava"), n, ...btns); return r; };
+    const btn = (label, on, fn) => { const b = el("button", "pill" + (on ? "" : " off"), label); b.onclick = () => { custom(); fn(); savePref(); draw(); nav(); }; return b; };
+    const tog = (k, id) => () => { const o = k === "fav" ? "hideC" : "fav"; PREF[o] = PREF[o].filter(x => x !== id); PREF[k] = PREF[k].includes(id) ? PREF[k].filter(x => x !== id) : PREF[k].concat(id); };
+    const favIds = PREF.legacy ? ALLCH.filter(c => c.pick === 2).map(c => c.id) : PREF.fav;
+    const rowFor = c => chRowS(c, [btn(favIds.includes(c.id) ? "★ すき" : "☆ すきにする", favIds.includes(c.id), tog("fav", c.id)), btn(PREF.hideC.includes(c.id) ? "出さない（解除）" : "出さない", PREF.hideC.includes(c.id), tog("hideC", c.id))]);
+    box.append(el("h2", "sec", "チャンネル"), el("p", "note", "「すき」にしたチャンネルは、トップやおすすめにとくに出やすくなります。「出さない」にしたチャンネルは、この家では表示されません。"));
+    const q = el("input"); q.type = "search"; q.placeholder = "チャンネルの名前でさがす"; q.value = settingsPage.q || "";
+    const res = el("div");
+    const find = () => { settingsPage.q = q.value; const w = norm(q.value.trim()); res.replaceChildren(...(w ? ALLCH.filter(c => norm(c.name).includes(w)).slice(0, 20).map(rowFor) : [])); if (w && !res.children.length) res.append(el("p", "note", "見つかりませんでした。")); };
+    q.oninput = find; box.append(q, res); find();
+    const favs = favIds.map(i => ALLCH.find(c => c.id === i)).filter(Boolean), hid = PREF.hideC.map(i => ALLCH.find(c => c.id === i)).filter(Boolean);
+    box.append(el("h2", "sec", "すきなチャンネル（" + favs.length + "）"));
+    if (favs.length) box.append(...favs.map(rowFor)); else box.append(el("p", "note", "まだありません。上でさがして「すきにする」を押してください。"));
+    box.append(el("h2", "sec", "出さないチャンネル（" + hid.length + "）"));
+    if (hid.length) box.append(...hid.map(rowFor)); else box.append(el("p", "note", "まだありません。"));
+    // そのほか
+    box.append(el("h2", "sec", "そのほか"));
+    const r1 = el("div", "row"), a1 = el("a", "pill off", "見る"); a1.href = "#/new"; a1.style.cssText = "display:inline-flex;align-items:center";
+    r1.append(el("div", "n", "さいきん追加されたチャンネル"), a1); box.append(r1);
+    if (REQUEST_URL) {
+      const r2 = el("div", "row"), a2 = el("a", "pill off", "ひらく"); a2.href = REQUEST_URL; a2.target = "_blank"; a2.rel = "noopener"; a2.style.cssText = "display:inline-flex;align-items:center";
+      r2.append(el("div", "n", "チャンネルの追加をおねがいする（おとなの人へ）"), a2); box.append(r2);
+    }
+    const r3 = el("div", "row"), b3 = el("button", "pill off", "もどす");
+    b3.onclick = () => { if (!confirm("ジャンルと「すき」の設定を、はじめのおすすめ設定（女の子むけ・ものづくり多め）にもどします。「出さない」の設定はそのまま残ります。")) return; PREF = Object.assign(blankPref(), { legacy: true, hideG: PREF.hideG, hideC: PREF.hideC }); savePref(); draw(); nav(); };
+    r3.append(el("div", "n", "はじめのおすすめ設定にもどす"), b3); box.append(r3);
+  };
+  if (PREF.fresh) { delete PREF.fresh; try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {} }
+  draw();
+}
+// ---- さいきん追加されたチャンネル（追加日の新しい順。だれの おねがいで入ったかも出す） ----
+function newPage() {
+  const m = $("main"), box = el("div", "set"); m.replaceChildren(box);
+  box.append(el("h2", "sec", "さいきん追加されたチャンネル"));
+  const cs = ALLCH.filter(c => c.added).sort((a, b) => a.added < b.added ? 1 : a.added > b.added ? -1 : 0);
+  if (!cs.length) { box.append(el("p", "note", "まだありません。")); return; }
+  let day = "";
+  cs.slice(0, 300).forEach(c => {
+    if (c.added !== day) { day = c.added; const n = cs.filter(x => x.added === day).length; box.append(el("h2", "sec", day.replace(/^(\d+)-0?(\d+)-0?(\d+)$/, "$1年$2月$3日") + "（" + n + "）")); }
+    const r = el("div", "row"), a = el("a", "n", c.name); a.href = "#/ch/" + c.id; a.append(el("small", "", c.genre));
+    r.append(img(c.avatar, "ava"), a, el("span", "s", c.by || ""));
+    if (PS.hideC.has(c.id) || PS.hideG.has(c.genre)) r.append(el("span", "s", "（この家では出さない）"));
+    box.append(r);
+  });
+}
 // アイコン（線画）。固定の文字列なので innerHTML で入れてよい。
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4z"/></svg>',
@@ -593,7 +702,7 @@ function nav() {
     a.append(i, el("span", "", label)); a.title = label; return a;
   };
   const home = item("home", "ホーム", "#/"); home.onclick = goHome;
-  n.append(home, item("fire", "はやり", "#/trends"), item("shorts", "ショート", "#/shorts"), item("subs", "登録チャンネル", "#/fav"), item("me", "マイページ", "#/history"), el("hr"));
+  n.append(home, item("fire", "はやり", "#/trends"), item("shorts", "ショート", "#/shorts"), item("subs", "登録チャンネル", "#/fav"), item("me", "マイページ", "#/history"), item("gear", "このみの設定", "#/settings"), el("hr"));
   const favs = store.get("fav").map(i => chById[i]).filter(Boolean).slice(0, 12);
   if (favs.length) {
     n.append(el("h3", "", "登録チャンネル"));
@@ -623,6 +732,8 @@ function route() {
   else if (p[0] === "fav") favPage();
   else if (p[0] === "history") histPage();
   else if (p[0] === "log") logPage();
+  else if (p[0] === "settings") settingsPage();
+  else if (p[0] === "new") newPage();
   else if (p[0] === "q") searchPage(p.slice(1).join("/"));
   else home();
   nav(); window.scrollTo(0, 0);
