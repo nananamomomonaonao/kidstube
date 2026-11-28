@@ -151,7 +151,7 @@ let CH = [], chById = {}, V = [], vById = {}, byCh = {}, GENRES = [], ALLCH = []
 // ---- このブラウザ（＝この家）のこのみ設定 ----
 // like: 多めに出すジャンル / less: 少なめにするジャンル / hideG: 出さないジャンル / fav: とくに好きなチャンネル / hideC: 出さないチャンネル
 // legacy: はじめのおすすめ設定（女の子むけ・ものづくり多め）をそのまま使う。設定が無く履歴のあるブラウザもこの扱い。
-const REQUEST_URL = "";   // チャンネル追加のおねがいフォーム（用意できたら入れる）
+const REQUEST_URL = "https://docs.google.com/forms/d/e/1FAIpQLSe0WFaEteBJEJ1gyhirbQ1L2dti_HsIRYuJdtjx_mmxRPop2w/viewform";   // チャンネル追加のおねがいフォーム（用意できたら入れる）
 const blankPref = () => ({ like: [], less: [], hideG: [], fav: [], hideC: [] });
 let PREF = (() => { try { const p = JSON.parse(localStorage.getItem("dh_pref") || "null"); if (p && typeof p === "object" && !Array.isArray(p)) return Object.assign(blankPref(), p); } catch (e) {} return null; })();
 if (!PREF) PREF = (store.get("chlog").length || store.get("hist").length) ? Object.assign(blankPref(), { legacy: true }) : Object.assign(blankPref(), { fresh: true });
