@@ -741,17 +741,15 @@ function settingsPage() {
   if (PREF.fresh) { delete PREF.fresh; try { localStorage.setItem("dh_pref", JSON.stringify(PREF)); } catch (e) {} }
   draw();
 }
-// ---- さいきん追加されたチャンネル（追加日の新しい順。だれの おねがいで入ったかも出す） ----
+// ---- さいきん追加されたチャンネル（新しい順に並べるだけ。追加日や、だれの おねがいで入ったかは出さない） ----
 function newPage() {
   const m = $("main"), box = el("div", "set"); m.replaceChildren(box);
   box.append(el("h2", "sec", "さいきん追加されたチャンネル"));
   const cs = ALLCH.filter(c => c.added).sort((a, b) => a.added < b.added ? 1 : a.added > b.added ? -1 : 0);
   if (!cs.length) { box.append(el("p", "note", "まだありません。")); return; }
-  let day = "";
   cs.slice(0, 300).forEach(c => {
-    if (c.added !== day) { day = c.added; const n = cs.filter(x => x.added === day).length; box.append(el("h2", "sec", day.replace(/^(\d+)-0?(\d+)-0?(\d+)$/, "$1年$2月$3日") + "（" + n + "）")); }
     const r = el("div", "row"), a = el("a", "n", c.name); a.href = "#/ch/" + c.id; a.append(el("small", "", c.genre));
-    r.append(img(c.avatar, "ava"), a, el("span", "s", c.by || ""));
+    r.append(img(c.avatar, "ava"), a);
     if (PS.hideC.has(c.id) || PS.hideG.has(c.genre)) r.append(el("span", "s", "（この家では出さない）"));
     box.append(r);
   });
