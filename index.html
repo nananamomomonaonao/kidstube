@@ -393,11 +393,27 @@ function chRow(list) {
   r.append(...list.map(c => { const a = el("a"); a.href = "#/ch/" + c.id; a.append(img(c.avatar, "ava"), el("div", "t", c.name)); a.title = c.name; return a; }));
   return r;
 }
+// 上のタブと左メニューのジャンルの並び：このアカウント（ブラウザ）のこのみと再生履歴で決める。
+// 「すき」にしたジャンル・よく見るジャンルほど前へ、「すくなめ」は後ろへ。「出さない」にしたジャンルは GENRES から消えている。
+function orderedGenres() {
+  if (!taste) readTaste();
+  const k = Math.min(1, taste.n / 10);
+  const score = g => (PREF.legacy ? Math.sqrt(GENRE_W[g] || 1) : PS.like.has(g) ? 1.7 : PS.less.has(g) ? 0.45 : 1) * (1 + k * 8 * (taste.g[g] || 0));
+  return GENRES.map((g, i) => [g, score(g), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]);
+}
+function chipChannels() {
+  if (!taste) readTaste();
+  const ids = (PREF.legacy ? [] : PREF.fav).slice();
+  if (taste.n >= 5) Object.entries(taste.ch).sort((x, y) => y[1] - x[1]).forEach(x => { if (x[1] >= 0.08 && !ids.includes(x[0])) ids.push(x[0]); });
+  return ids.map(i => chById[i]).filter(Boolean).slice(0, 3);
+}
 // 画面
 function home(genre) {
   const m = $("main"); m.replaceChildren();
   const chips = el("div", "chips");
-  ["すべて", ...GENRES].forEach(g => { const b = el("button", "chip" + ((genre || "すべて") === g ? " on" : ""), g); b.onclick = () => location.hash = g === "すべて" ? "#/" : "#/cat/" + encodeURIComponent(g); chips.append(b); });
+  ["すべて", ...orderedGenres()].forEach(g => { const b = el("button", "chip" + ((genre || "すべて") === g ? " on" : ""), g); b.onclick = () => location.hash = g === "すべて" ? "#/" : "#/cat/" + encodeURIComponent(g); chips.append(b); });
+  // よく見るチャンネル・「すき」にしたチャンネルも、タブとして「すべて」のすぐ後ろに出す（3つまで）
+  if (!genre) chipChannels().reverse().forEach(c => { const b = el("button", "chip", c.name.length > 12 ? c.name.slice(0, 11) + "…" : c.name); b.title = c.name; b.onclick = () => location.hash = "#/ch/" + c.id; chips.firstChild.after(b); });
   m.append(chips);
   if (!genre && PREF.fresh) {
     const h = el("div", "hello"); const b = el("button", "pill", "えらぶ"); b.onclick = () => location.hash = "#/settings";
@@ -784,7 +800,7 @@ function nav() {
     n.append(el("hr"));
   }
   n.append(el("h3", "", "探索"));
-  GENRES.forEach(g => n.append(item("cat", g, "#/cat/" + encodeURIComponent(g), "x")));
+  orderedGenres().forEach(g => n.append(item("cat", g, "#/cat/" + encodeURIComponent(g), "x")));
   n.append(el("hr"), item("kids", "YouTube Kids をひらく", "https://www.youtubekids.com/", "x", true));
   const sw = item("gear", "CMなしモード：" + (premium() ? "オン" : "オフ"), "#", "x");
   sw.title = "オンにすると、このブラウザでYouTubeにログインしているアカウント（プレミアム）で再生します";
