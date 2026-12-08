@@ -1,5 +1,6 @@
 """許可リストの各チャンネルの新着フィード(RSS)から動画一覧を集め、videos.js を作る。
-1チャンネルあたり、ショートを除いた動画を最新15本＋ショートを少し。使い方: python3 tools/gen_videos.py（GitHub Actions からは毎日自動で実行）"""
+1チャンネルあたり、ショートを除いた動画を最新15本＋ショートを少し。
+あわせて、検索用に概要欄の文とハッシュタグを search.js にまとめる（検索したときだけ読み込まれる）。使い方: python3 tools/gen_videos.py（GitHub Actions からは毎日自動で実行）"""
 import html, json, os, re, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -36,11 +37,13 @@ def parse(x):
         pub = re.search(r"<published>([^<]+)</published>", e)
         link = re.search(r'<link rel="alternate" href="([^"]+)"', e)
         views = re.search(r'<media:statistics views="(\d+)"', e)
+        desc = re.search(r"<media:description>(.*?)</media:description>", e, re.S)
         if not (vid and title and pub):
             continue
         ts = int(datetime.fromisoformat(pub.group(1)).timestamp())
         out.append([vid.group(1), html.unescape(title.group(1)).strip(), ts,
-                    1 if link and "/shorts/" in link.group(1) else 0, int(views.group(1)) if views else 0])
+                    1 if link and "/shorts/" in link.group(1) else 0, int(views.group(1)) if views else 0,
+                    html.unescape(desc.group(1)) if desc else ""])
     return out
 
 LONGS, SHORTS = 15, 6   # 1チャンネルあたり：ふつうの動画を最新15本＋ショートを少し
@@ -64,7 +67,29 @@ def fetch(c):
 with ThreadPoolExecutor(8) as ex:
     res = list(ex.map(fetch, channels))
 
-ids, videos, failed, dropped = [], [], [], 0
+# 検索用の文：概要欄から、ハッシュタグと「その動画だけに書いてある行」を取り出す。
+# どの動画にも同じことが書いてある行（SNSの案内、定型のあいさつ等）と、URLは外す。長すぎる分は切る。
+TAG = re.compile(r"[#＃]([0-9A-Za-z_\u3040-\u30ff\u3400-\u9fff\uff10-\uff5a]+)")
+URL = re.compile(r"https?://\S+")
+def search_texts(vs):
+    lines = [[l.strip() for l in URL.sub(" ", v[5]).splitlines() if l.strip()] for v in vs]
+    seen = {}
+    for ls in lines:
+        for l in set(ls):
+            seen[l] = seen.get(l, 0) + 1
+    limit = 2 if len(vs) >= 4 else len(vs)          # 3本以上に出てくる行は定型文とみなす
+    out = []
+    for v, ls in zip(vs, lines):
+        tags = []
+        for t in TAG.findall(v[5]):
+            if t not in tags and not t.isdigit():
+                tags.append(t)
+        body = " ".join(l for l in ls if seen[l] <= limit and not l.startswith(("#", "＃")))
+        body = re.sub(r"\s+", " ", TAG.sub(" ", body)).strip()[:140]
+        out.append((" ".join("#" + t for t in tags[:20]) + " " + body).strip())
+    return out
+
+ids, videos, failed, dropped, search = [], [], [], 0, {}
 for c, r in zip(channels, res):
     if r is None:
         failed.append(c["name"])
@@ -73,11 +98,13 @@ for c, r in zip(channels, res):
         continue
     ids.append(c["id"])
     ci = len(ids) - 1
-    for v in r:
+    for v, text in zip(r, search_texts(r)):
         if NG and NG.search(v[1]):
             dropped += 1
             continue
         videos.append([v[0], v[1], ci, v[2], v[3], v[4]])
+        if text:
+            search[v[0]] = text
 
 # 取得できたチャンネルが少なすぎるときは、YouTube側に弾かれた可能性が高いので上書きしない
 if len(ids) < len(channels) * 0.8:
@@ -89,6 +116,9 @@ with open(os.path.join(ROOT, "videos.js"), "w", encoding="utf-8") as f:
     f.write("window.VIDEOS_AT = %d;\n" % int(time.time()))
     f.write("window.VIDEO_CH = " + json.dumps(ids) + ";\n")
     f.write("window.VIDEOS = [\n" + ",\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in videos) + "\n];\n")
+with open(os.path.join(ROOT, "search.js"), "w", encoding="utf-8") as f:
+    f.write("// tools/gen_videos.py が作るファイル。手で編集しない。検索用：動画ID → 概要欄のハッシュタグと、その動画だけの文\n")
+    f.write("window.SEARCH = {\n" + ",\n".join(json.dumps(k) + ":" + json.dumps(v, ensure_ascii=False) for k, v in search.items()) + "\n};\n")
 print("チャンネル", len(channels), "取得できた", len(ids), "動画", len(videos), "ショート", sum(v[4] for v in videos))
 print("除外ワードで外した動画:", dropped)
 print("取得失敗:", failed)

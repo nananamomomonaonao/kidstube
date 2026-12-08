@@ -673,19 +673,36 @@ function channel(id) {
   if (!vs.length) all.click();
 }
 const norm = s => s.toLowerCase().normalize("NFKC").replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+// 検索：チャンネル名・動画の題名に加えて、概要欄の文とハッシュタグ（search.js）からも探す。
+// search.js は大きいので、はじめて検索したときにだけ読みこむ。読みこむ前は題名とチャンネル名だけで結果を出し、届いたら出し直す。
+let SX = null, sxLoading = null;
+function loadSearch() {
+  if (SX) return Promise.resolve();
+  if (!sxLoading) sxLoading = load("search.js").then(() => { SX = {}; const d = window.SEARCH || {}; for (const k in d) SX[k] = norm(d[k]); window.SEARCH = null; });
+  return sxLoading;
+}
 function searchPage(q) {
   const m = $("main"); $("q").value = q;
-  const ws = norm(q).split(/\s+/).filter(Boolean);
+  const ws = norm(q).split(/\s+/).map(w => w.replace(/^[#＃]+/, "")).filter(Boolean);
   if (!ws.length) { m.replaceChildren(el("p", "empty", "ことばを入れて検索してね")); return; }
+  if (!SX) loadSearch().then(() => { if (location.hash.startsWith("#/q/") && $("q").value === q) searchPage(q); });
   const hit = s => { const t = norm(s); return ws.every(w => t.includes(w)); };
   const cs = CH.filter(c => hit(c.name));
-  const vs = V.concat(EXTV).filter(v => hit(v.title + " " + v.ch.name + " " + (v.trend || ""))).sort((a, b) => (b.views || 0) * 0 + b.at - a.at);
+  // 題名・チャンネル名で当たったものを先に、概要欄やハッシュタグだけで当たったものをその後ろに（どちらも新しい順）
+  const main = [], extra = [];
+  V.concat(EXTV).forEach(v => {
+    const base = norm(v.title + " " + v.ch.name + " " + (v.trend || ""));
+    if (ws.every(w => base.includes(w))) main.push(v);
+    else if (SX && SX[v.id]) { const all = base + " " + SX[v.id]; if (ws.every(w => all.includes(w))) extra.push(v); }
+  });
+  const byNew = (a, b) => b.at - a.at;
+  const vs = main.sort(byNew).concat(extra.sort(byNew));
   m.replaceChildren();
   if (cs.length) m.append(el("h2", "sec", "チャンネル"), chRow(cs.slice(0, 24)));
   const longs = vs.filter(v => !v.short), shorts = vs.filter(v => v.short);
   if (longs.length) m.append(el("h2", "sec", "動画"), videoGrid(longs));
   if (shorts.length) m.append(secShorts(), shortGrid(shorts));
-  if (!cs.length && !vs.length) m.append(el("p", "empty", "「" + q + "」は見つかりませんでした"));
+  if (!cs.length && !vs.length) m.append(el("p", "empty", SX ? "「" + q + "」は見つかりませんでした" : "さがしています…"));
 }
 function favPage() {
   const cs = store.get("fav").map(i => chById[i]).filter(Boolean), m = $("main");
