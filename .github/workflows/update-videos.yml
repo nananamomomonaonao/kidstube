@@ -17,5 +17,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add videos.js search.js
+          git add videos.js search.js embed_cache.json
           git diff --cached --quiet || (git commit -m "動画データを更新" && git push)
