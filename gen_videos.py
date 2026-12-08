@@ -89,6 +89,37 @@ def search_texts(vs):
         out.append((" ".join("#" + t for t in tags[:20]) + " " + body).strip())
     return out
 
+# ほかのサイトでの再生を止めている動画・消えた動画は、クリックしても見られないので外す。
+# YouTube公式の oEmbed に問い合わせ、401（埋め込み不可）/403（非公開）/404（削除）なら外す。
+# 一度調べた動画は embed_cache.json に覚えておき、次からは新しい動画だけ調べる。
+CACHE = os.path.join(ROOT, "embed_cache.json")
+try:
+    embed = json.load(open(CACHE, encoding="utf-8"))
+except Exception:
+    embed = {}
+def embed_ok(vid):
+    url = "https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=" + vid
+    for attempt in range(3):
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15).read()
+            return 1
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404):
+                return 0
+            time.sleep(2 + attempt * 3)
+        except Exception:
+            time.sleep(1 + attempt)
+    return None                       # 調べられなかった（次回また調べる。今回は外さない）
+all_ids = [v[0] for r in res if r for v in r]
+todo = [i for i in all_ids if i not in embed]
+with ThreadPoolExecutor(16) as ex:
+    for i, ok in zip(todo, ex.map(embed_ok, todo)):
+        if ok is not None:
+            embed[i] = ok
+embed = {i: embed[i] for i in all_ids if i in embed}      # 一覧から消えた動画の記録は捨てる
+json.dump(embed, open(CACHE, "w", encoding="utf-8"), separators=(",", ":"))
+blocked = 0
+
 ids, videos, failed, dropped, search = [], [], [], 0, {}
 for c, r in zip(channels, res):
     if r is None:
@@ -101,6 +132,9 @@ for c, r in zip(channels, res):
     for v, text in zip(r, search_texts(r)):
         if NG and NG.search(v[1]):
             dropped += 1
+            continue
+        if embed.get(v[0]) == 0:
+            blocked += 1
             continue
         videos.append([v[0], v[1], ci, v[2], v[3], v[4]])
         if text:
@@ -120,5 +154,5 @@ with open(os.path.join(ROOT, "search.js"), "w", encoding="utf-8") as f:
     f.write("// tools/gen_videos.py が作るファイル。手で編集しない。検索用：動画ID → 概要欄のハッシュタグと、その動画だけの文\n")
     f.write("window.SEARCH = {\n" + ",\n".join(json.dumps(k) + ":" + json.dumps(v, ensure_ascii=False) for k, v in search.items()) + "\n};\n")
 print("チャンネル", len(channels), "取得できた", len(ids), "動画", len(videos), "ショート", sum(v[4] for v in videos))
-print("除外ワードで外した動画:", dropped)
+print("除外ワードで外した動画:", dropped, "／再生できないので外した動画:", blocked, "（今回調べた数", len(todo), "）")
 print("取得失敗:", failed)

@@ -577,7 +577,7 @@ window.addEventListener("message", e => {
     st.ready = true; plCmd(st, "addEventListener", ["onStateChange"]); plCmd(st, "addEventListener", ["onError"]);
     if (st.restore && st.loads > 1) plCmd(st, "seekTo", [st.restore, true]);
   }
-  if (d.event === "onError") plLog(st, "error", String(d.info));
+  if (d.event === "onError") { plLog(st, "error", String(d.info)); plFail(st, d.info); }
   const info = d.info && typeof d.info === "object" ? d.info : {};
   const s = d.event === "onStateChange" ? d.info : info.playerState;
   if (typeof info.duration === "number" && info.duration > 0) st.dur = info.duration;
@@ -586,7 +586,7 @@ window.addEventListener("message", e => {
     // 再生していたのに「未開始」に戻った＝プレーヤーが動画を読み込み直した。見ていた位置を覚えておく
     if ((s === -1 || s === 5) && st.played && !st.restore && st.t > 8 && (!st.dur || st.t < st.dur - 8)) st.restore = st.t;
     if (s === 1) {
-      st.played = true; st.ended = false;
+      st.played = true; st.ended = false; st.fails = 0; { const b = document.getElementById("plmsg"); if (b && st.failFor !== st.vid) b.remove(); }
       if (st.restore) { const t = st.restore; plCmd(st, "seekTo", [t, true]); setTimeout(() => { if (PL === st && st.restore === t) st.restore = 0; }, 4000); }
     }
     if (s === 0 && !st.ended && !st.restore) { st.ended = true; playNext(st); }
@@ -616,6 +616,16 @@ window.addEventListener("keydown", e => {
   else return;
   e.preventDefault();
 });
+// 再生できなかったとき：理由をプレーヤーの下に出し、少し待って次の動画へ進む（続けて失敗したら止まる）
+function plFail(st, code) {
+  if (PL !== st || st.failFor === st.vid) return; st.failFor = st.vid;
+  const why = { 2: "動画の番号がおかしい", 5: "このブラウザで再生できない形式", 100: "動画が消されたか、非公開になった", 101: "投稿した人が、ほかのサイトでの再生を止めている", 150: "投稿した人の設定か、ログイン中のYouTubeアカウントの制限", 153: "プレーヤーの設定エラー" }[code] || "理由は不明";
+  let box = document.getElementById("plmsg"); if (!box) { box = el("p", "about"); box.id = "plmsg"; box.style.margin = "8px 0"; st.f.parentNode.after(box); }
+  st.fails = (st.fails || 0) + 1;
+  const go = st.queue && st.queue.length && st.fails <= 2;
+  box.textContent = "この動画は、ここでは再生できませんでした（" + why + "。コード " + code + "）。" + (go ? "つぎの動画に進みます。" : st.fails > 2 ? "再生できない動画が続いています。おうちの人に知らせてください。" : "");
+  if (go) setTimeout(() => { if (PL === st && st.failFor === st.vid) { st.ended = true; playNext(st); } }, 3500);
+}
 // 見終わったら、関連動画の順に次へ。プレーヤーはそのままにして、まわり（題名・関連動画）だけ描き直す
 function playNext(st) {
   if (!st.queue) return;
@@ -687,16 +697,23 @@ function searchPage(q) {
   if (!ws.length) { m.replaceChildren(el("p", "empty", "ことばを入れて検索してね")); return; }
   if (!SX) loadSearch().then(() => { if (location.hash.startsWith("#/q/") && $("q").value === q) searchPage(q); });
   const hit = s => { const t = norm(s); return ws.every(w => t.includes(w)); };
-  const cs = CH.filter(c => hit(c.name));
-  // 題名・チャンネル名で当たったものを先に、概要欄やハッシュタグだけで当たったものをその後ろに（どちらも新しい順）
-  const main = [], extra = [];
+  // ゆるい一致：ことばが少しちがっても拾う（「かれこれや」→「カレコレ」など）。2文字ずつに切って、6割以上が入っていれば当たりとする
+  const grams = ws.map(w => { const g = []; for (let i = 0; i + 1 < w.length; i++) g.push(w.slice(i, i + 2)); return g; });
+  const loose = t => { let sum = 0; for (let i = 0; i < ws.length; i++) { if (t.includes(ws[i])) { sum += 1; continue; } const g = grams[i]; if (g.length < 2) return 0; let n = 0; for (const x of g) if (t.includes(x)) n++; const r = n / g.length; if (r < 0.6) return 0; sum += r * 0.9; } return sum / ws.length; };
+  const csExact = CH.filter(c => hit(c.name));
+  const csLoose = CH.filter(c => !csExact.includes(c)).map(c => [loose(norm(c.name + " " + (c.alt || ""))), c]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  const cs = csExact.concat(csLoose.slice(0, 12));
+  // 題名・チャンネル名で当たったものを先に、概要欄やハッシュタグだけで当たったもの、ゆるく当たったものをその後ろに
+  const main = [], extra = [], fuzzy = [];
   V.concat(EXTV).forEach(v => {
-    const base = norm(v.title + " " + v.ch.name + " " + (v.trend || ""));
-    if (ws.every(w => base.includes(w))) main.push(v);
-    else if (SX && SX[v.id]) { const all = base + " " + SX[v.id]; if (ws.every(w => all.includes(w))) extra.push(v); }
+    const base = norm(v.title + " " + v.ch.name + " " + (v.ch.alt || "") + " " + (v.trend || ""));
+    if (ws.every(w => base.includes(w))) { main.push(v); return; }
+    const all = SX && SX[v.id] ? base + " " + SX[v.id] : base;
+    if (all !== base && ws.every(w => all.includes(w))) { extra.push(v); return; }
+    const sc = loose(all); if (sc > 0) fuzzy.push([sc, v]);
   });
   const byNew = (a, b) => b.at - a.at;
-  const vs = main.sort(byNew).concat(extra.sort(byNew));
+  const vs = main.sort(byNew).concat(extra.sort(byNew), fuzzy.sort((a, b) => b[0] - a[0] || b[1].at - a[1].at).slice(0, 120).map(x => x[1]));
   m.replaceChildren();
   if (cs.length) m.append(el("h2", "sec", "チャンネル"), chRow(cs.slice(0, 24)));
   const longs = vs.filter(v => !v.short), shorts = vs.filter(v => v.short);
