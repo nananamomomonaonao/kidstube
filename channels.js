@@ -932,5 +932,6 @@ window.CHANNELS = [
   {"name": "Yuka Kinoshita木下ゆうか", "id": "UCFTVNLC7ysej-sD5lkLqNGA", "genre": "たべる・ASMR", "avatar": "https://yt3.googleusercontent.com/ytc/AIdro_mg49IHft28Ypk1xmpHoSVp74syohB6ypiVt7yI-BlSjpU=s176-c-k-c0x00ffffff-no-rj", "added": "2026-11-24"},
   {"name": "【公式】スリコchannel", "id": "UCNRpGiBMlhBMKCepveVFK-A", "genre": "おもちゃ・グッズ", "avatar": "https://yt3.googleusercontent.com/TM74DD4PkbeYNkWVlCxG_yTZVEpPbLg-yhyNxHbp7q5Ycx2XuEr3tYp4SEH4mVyVKvC3M-ltmx8=s176-c-k-c0x00ffffff-no-rj", "added": "2026-11-24"},
   {"name": "こねちゃん。", "id": "UCy6ihM-5_YRz47lIeSVRhaw", "genre": "おもちゃ・グッズ", "avatar": "https://yt3.googleusercontent.com/Vm8-Tl_SPIf6EPxcusHlwiSwegivffR3rGRNBQfA1xOUBoIVdUkYz_B2e1OdlFQqNwhxub_dTg=s176-c-k-c0x00ffffff-no-rj", "added": "2026-11-24"},
-  {"name": "クレーンゲームdeゆめ掴み隊", "id": "UCb1buS2yOqPj5IIlcIjN0gg", "genre": "おもちゃ・グッズ", "avatar": "https://yt3.googleusercontent.com/_zNw2QT8NCoZi2twWpoDthMYaHTzkHxg8sLN-vlEGtGbjrBx_s-di5OpRbQ2I-Zncn58U68j=s176-c-k-c0x00ffffff-no-rj", "added": "2026-11-24"}
+  {"name": "クレーンゲームdeゆめ掴み隊", "id": "UCb1buS2yOqPj5IIlcIjN0gg", "genre": "おもちゃ・グッズ", "avatar": "https://yt3.googleusercontent.com/_zNw2QT8NCoZi2twWpoDthMYaHTzkHxg8sLN-vlEGtGbjrBx_s-di5OpRbQ2I-Zncn58U68j=s176-c-k-c0x00ffffff-no-rj", "added": "2026-11-24"},
+  {"name": "ソプラノ漫画のぷに", "id": "UCnZlhH1ItWFtNNzYXe1SWhA", "genre": "アニメ", "avatar": "https://yt3.googleusercontent.com/ViSyEUpPqJKIJHuCmF5c7LFZRYPipjIfKK3jZzqorJwSQCRbOji9o4Fr5MHhee-uFnFDhJOwHvQ=s176-c-k-c0x00ffffff-no-rj", "added": "2026-12-08"}
 ];
