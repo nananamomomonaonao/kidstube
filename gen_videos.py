@@ -97,22 +97,39 @@ try:
     embed = json.load(open(CACHE, encoding="utf-8"))
 except Exception:
     embed = {}
+EMBED_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 def embed_ok(vid):
+    # 1) oEmbed：401（埋め込み不可）/403（非公開）/404（削除）なら外す
     url = "https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=" + vid
+    ok = None
     for attempt in range(3):
         try:
             urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15).read()
-            return 1
+            ok = True
+            break
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return 0
             time.sleep(2 + attempt * 3)
         except Exception:
             time.sleep(1 + attempt)
-    return None                       # 調べられなかった（次回また調べる。今回は外さない）
+    if not ok:
+        return None                   # 調べられなかった（次回また調べる。今回は外さない）
+    # 2) 埋め込みプレーヤーのページ：年齢制限つき・ほかのサイトで再生できない動画は、ここで「再生不可」と出る
+    for attempt in range(2):
+        try:
+            page = urllib.request.urlopen(urllib.request.Request("https://www.youtube.com/embed/" + vid, headers={
+                "User-Agent": EMBED_UA, "Referer": "https://nananamomomonaonao.github.io/", "Accept-Language": "ja"}), timeout=20).read().decode("utf-8", "replace")
+            m = re.search(r'previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"(\w+)', page)
+            if m:
+                return 2 if m.group(1) == "OK" else 0
+        except Exception:
+            pass
+        time.sleep(1 + attempt)
+    return None
 all_ids = [v[0] for r in res if r for v in r]
-todo = [i for i in all_ids if i not in embed]
-with ThreadPoolExecutor(16) as ex:
+todo = [i for i in all_ids if embed.get(i) not in (0, 2)]      # 2＝両方の調べ方で再生できると確かめた動画
+with ThreadPoolExecutor(12) as ex:
     for i, ok in zip(todo, ex.map(embed_ok, todo)):
         if ok is not None:
             embed[i] = ok

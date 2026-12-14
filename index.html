@@ -84,7 +84,7 @@
   .player.short { aspect-ratio:9/16; max-width:calc((100vh - 56px - 150px) * 9 / 16); }
   .player iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
   /* 再生中、マウスを乗せただけでYouTubeの暗い帯と題名が出ないようにする透明なおおい（下の操作バーのところは空けてある） */
-  .player .shield { position:absolute; left:0; right:0; top:0; height:78%; display:none; cursor:pointer; }
+  .player .shield { position:absolute; left:0; right:0; top:0; height:80%; display:none; cursor:pointer; }
   .player .shield.on { display:block; }
   .watch h1 { font-size:20px; line-height:28px; margin:12px 0 0; overflow-wrap:anywhere; }
   .owner { display:flex; align-items:center; gap:12px; margin-top:12px; flex-wrap:wrap; }
@@ -538,11 +538,16 @@ function playerFrame(src, short, queue) {
   if (!short) {
     const sh = st.sh = el("div", "shield"); p.append(sh);
     st.armed = true;
-    st.shield = () => sh.classList.toggle("on", st.armed && (st.state === 1 || st.state === 3) && st.played);
-    const unlock = () => { st.armed = false; st.shield(); clearTimeout(st.armT); st.armT = setTimeout(() => { st.armed = true; st.shield(); }, 15000); };
-    sh.addEventListener("mouseenter", e => { const r = sh.getBoundingClientRect(); if (e.clientY > r.bottom - 12) unlock(); });
-    sh.addEventListener("click", () => { plCmd(st, "pauseVideo"); unlock(); });
-    p.addEventListener("mouseleave", () => { clearTimeout(st.armT); st.armed = true; st.shield(); });
+    st.shield = () => sh.classList.toggle("on", st.armed && (st.state === 1 || st.state === 3));
+    st.rearm = () => { clearTimeout(st.armT); st.armed = true; st.shield(); };
+    const unlock = ms => { st.armed = false; st.shield(); clearTimeout(st.armT); st.armT = setTimeout(st.rearm, ms); };
+    // 下の操作バーにしばらくマウスを置いてから上へ動かしたときだけ外す（音量・字幕・設定を押したいとき）。
+    // ページの下からマウスが通りすぎただけのときは外さない（外すと、動かすたびに上が暗くなる）。
+    p.addEventListener("mouseenter", () => { st.inAt = Date.now(); });
+    sh.addEventListener("mouseleave", e => { const r = sh.getBoundingClientRect(); if (e.clientY >= r.bottom - 2) st.inAt = Date.now(); });
+    sh.addEventListener("mouseenter", e => { const r = sh.getBoundingClientRect(); if (e.clientY > r.bottom - 12 && Date.now() - (st.inAt || 0) > 500) unlock(6000); });
+    sh.addEventListener("click", () => { plCmd(st, "pauseVideo"); unlock(60000); });
+    p.addEventListener("mouseleave", st.rearm);
   }
   f.addEventListener("load", () => {
     st.ready = false;
@@ -581,12 +586,15 @@ window.addEventListener("message", e => {
   const info = d.info && typeof d.info === "object" ? d.info : {};
   const s = d.event === "onStateChange" ? d.info : info.playerState;
   if (typeof info.duration === "number" && info.duration > 0) st.dur = info.duration;
+  if (typeof info.volume === "number") st.vol = info.volume;
+  if (typeof info.muted === "boolean") st.muted = info.muted;
   if (typeof s === "number" && s !== st.state) {
     plLog(st, s);
     // 再生していたのに「未開始」に戻った＝プレーヤーが動画を読み込み直した。見ていた位置を覚えておく
     if ((s === -1 || s === 5) && st.played && !st.restore && st.t > 8 && (!st.dur || st.t < st.dur - 8)) st.restore = st.t;
+    if (s === 2) st.wasPaused = true;
     if (s === 1) {
-      st.played = true; st.ended = false; st.fails = 0; { const b = document.getElementById("plmsg"); if (b && st.failFor !== st.vid) b.remove(); }
+      st.played = true; st.ended = false; st.fails = 0; if (st.rearm && st.wasPaused) { st.wasPaused = false; st.rearm(); } { const b = document.getElementById("plmsg"); if (b && st.failFor !== st.vid) b.remove(); }
       if (st.restore) { const t = st.restore; plCmd(st, "seekTo", [t, true]); setTimeout(() => { if (PL === st && st.restore === t) st.restore = 0; }, 4000); }
     }
     if (s === 0 && !st.ended && !st.restore) { st.ended = true; playNext(st); }
@@ -612,13 +620,26 @@ window.addEventListener("keydown", e => {
   if (e.key === " " || e.key === "k") plCmd(st, st.state === 1 || st.state === 3 ? "pauseVideo" : "playVideo");
   else if (e.key === "ArrowRight") plCmd(st, "seekTo", [st.t + 5, true]);
   else if (e.key === "ArrowLeft") { const t = Math.max(0, st.t - 5); if (t < 1.5) st.fixAt = Date.now(); plCmd(st, "seekTo", [t, true]); }
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") { st.vol = Math.max(0, Math.min(100, (st.vol == null ? 100 : st.vol) + (e.key === "ArrowUp" ? 10 : -10))); plCmd(st, "unMute"); plCmd(st, "setVolume", [st.vol]); }
+  else if (e.key === "m") { st.muted = !st.muted; plCmd(st, st.muted ? "mute" : "unMute"); }
   else if (e.key === "f") { try { st.f.requestFullscreen(); } catch (err) {} }
   else return;
   e.preventDefault();
 });
 // 再生できなかったとき：理由をプレーヤーの下に出し、少し待って次の動画へ進む（続けて失敗したら止まる）
 function plFail(st, code) {
-  if (PL !== st || st.failFor === st.vid) return; st.failFor = st.vid;
+  if (PL !== st || st.failFor === st.vid) return;
+  // CMなしモード（ログイン中のYouTubeアカウントで再生）で失敗したら、まずログインを使わない方式で同じ動画を読み直す。
+  // アカウント側の制限や設定エラーが理由なら、これで再生できる（この動画にはCMが出ることがある）。
+  if (premium() && st.vid && st.retryFor !== st.vid && code !== 100 && code !== 2 && /youtube\.com\/embed/.test(st.f.src)) {
+    st.retryFor = st.vid; st.fallback = true; plLog(st, "retry", String(code));
+    let b = document.getElementById("plmsg"); if (!b) { b = el("p", "about"); b.id = "plmsg"; b.style.margin = "8px 0"; st.f.parentNode.after(b); }
+    b.textContent = "べつの方式で再生し直しています…";
+    st.t = 0; st.played = false; st.restore = 0; st.state = -9;
+    st.f.src = "https://www.youtube-nocookie.com/embed/" + st.vid + "?autoplay=1&rel=0&playsinline=1&enablejsapi=1" + (/^http/.test(location.origin) ? "&origin=" + encodeURIComponent(location.origin) : "");
+    return;
+  }
+  st.failFor = st.vid;
   const why = { 2: "動画の番号がおかしい", 5: "このブラウザで再生できない形式", 100: "動画が消されたか、非公開になった", 101: "投稿した人が、ほかのサイトでの再生を止めている", 150: "投稿した人の設定か、ログイン中のYouTubeアカウントの制限", 153: "プレーヤーの設定エラー" }[code] || "理由は不明";
   let box = document.getElementById("plmsg"); if (!box) { box = el("p", "about"); box.id = "plmsg"; box.style.margin = "8px 0"; st.f.parentNode.after(box); }
   st.fails = (st.fails || 0) + 1;
@@ -632,7 +653,7 @@ function playNext(st) {
   let n = null;
   while (st.queue.length && !n) n = vById[st.queue.shift()];
   if (!n) return;
-  if (!!n.short !== st.short || !document.body.contains(st.f)) { location.hash = "#/watch/" + n.id; return; }
+  if (!!n.short !== st.short || !document.body.contains(st.f) || st.fallback) { location.hash = "#/watch/" + n.id; return; }   // 読み直した後は、次の動画でふつうの方式に戻す
   history.pushState(null, "", "#/watch/" + n.id);
   st.t = 0; st.dur = 0; st.played = false; st.restore = 0; st.vid = n.id; plLog(st, "next");
   watch(n.id, st); nav();
