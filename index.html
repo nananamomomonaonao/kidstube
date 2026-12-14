@@ -538,7 +538,7 @@ function playerFrame(src, short, queue) {
   if (!short) {
     const sh = st.sh = el("div", "shield"); p.append(sh);
     st.armed = true;
-    st.shield = () => sh.classList.toggle("on", st.armed && (st.state === 1 || st.state === 3));
+    st.shield = () => sh.classList.toggle("on", st.armed && (st.state === 1 || st.state === 2 || st.state === 3));   // 一時停止中もかけたまま（外すと、止めて読んでいる間ずっと上が暗くなる）
     st.rearm = () => { clearTimeout(st.armT); st.armed = true; st.shield(); };
     const unlock = ms => { st.armed = false; st.shield(); clearTimeout(st.armT); st.armT = setTimeout(st.rearm, ms); };
     // 下の操作バーにしばらくマウスを置いてから上へ動かしたときだけ外す（音量・字幕・設定を押したいとき）。
@@ -546,7 +546,7 @@ function playerFrame(src, short, queue) {
     p.addEventListener("mouseenter", () => { st.inAt = Date.now(); });
     sh.addEventListener("mouseleave", e => { const r = sh.getBoundingClientRect(); if (e.clientY >= r.bottom - 2) st.inAt = Date.now(); });
     sh.addEventListener("mouseenter", e => { const r = sh.getBoundingClientRect(); if (e.clientY > r.bottom - 12 && Date.now() - (st.inAt || 0) > 500) unlock(6000); });
-    sh.addEventListener("click", () => { plCmd(st, "pauseVideo"); unlock(60000); });
+    sh.addEventListener("click", () => { plCmd(st, st.state === 2 ? "playVideo" : "pauseVideo"); });
     p.addEventListener("mouseleave", st.rearm);
   }
   f.addEventListener("load", () => {
