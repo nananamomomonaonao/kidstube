@@ -61,6 +61,10 @@ def fetch(c):
         if not v[3]:
             longs.setdefault(v[0], v)
     longs = sorted(longs.values(), key=lambda v: -v[2])[:LONGS]
+    if c.get("more"):
+        # channels.js で "more": 1 を付けたチャンネルは、人気の動画（再生数の多い15本。UULP…）も入れる。昔の代表作を見られるようにするため
+        have = {v[0] for v in longs}
+        longs += [v for v in parse(get_feed("https://www.youtube.com/feeds/videos.xml?playlist_id=UULP" + c["id"][2:]) or "") if v[0] not in have and not v[3]]
     shorts = [v for v in a if v[3]]
     return longs + shorts[:SHORTS] if longs else shorts[:LONGS]
 
