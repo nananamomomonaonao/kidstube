@@ -71,6 +71,25 @@ def fetch(c):
 with ThreadPoolExecutor(8) as ex:
     res = list(ex.map(fetch, channels))
 
+# YouTubeに弾かれて取れなかったチャンネルは、前回の一覧をそのまま使う（全体をやり直しにしない）。
+# 以前は8割取れないと全体を失敗にしていて、混む時間帯の自動更新が毎回失敗していた。
+old_by_ch, old_search = {}, {}
+try:
+    o = open(os.path.join(ROOT, "videos.js"), encoding="utf-8").read()
+    o_ids = json.loads(re.search(r"window\.VIDEO_CH = (\[.*?\]);", o, re.S).group(1))
+    for v in json.loads(re.search(r"window\.VIDEOS = (\[.*\]);", o, re.S).group(1)):
+        old_by_ch.setdefault(o_ids[v[2]], []).append([v[0], v[1], v[3], v[4], v[5], ""])
+    o = open(os.path.join(ROOT, "search.js"), encoding="utf-8").read()
+    old_search = json.loads("{" + o.split("window.SEARCH = {", 1)[1].rsplit("};", 1)[0] + "}")
+except Exception:
+    pass
+fresh = sum(1 for r in res if r is not None)
+reused = set()
+for i, (c, r) in enumerate(zip(channels, res)):
+    if r is None and c["id"] in old_by_ch:
+        res[i] = old_by_ch[c["id"]]
+        reused.add(c["id"])
+
 # 検索用の文：概要欄から、ハッシュタグと「その動画だけに書いてある行」を取り出す。
 # どの動画にも同じことが書いてある行（SNSの案内、定型のあいさつ等）と、URLは外す。長すぎる分は切る。
 TAG = re.compile(r"[#＃]([0-9A-Za-z_\u3040-\u30ff\u3400-\u9fff\uff10-\uff5a]+)")
@@ -150,7 +169,8 @@ for c, r in zip(channels, res):
         continue
     ids.append(c["id"])
     ci = len(ids) - 1
-    for v, text in zip(r, search_texts(r)):
+    texts = [old_search.get(v[0], "") for v in r] if c["id"] in reused else search_texts(r)
+    for v, text in zip(r, texts):
         if NG and NG.search(v[1]):
             dropped += 1
             continue
@@ -161,9 +181,10 @@ for c, r in zip(channels, res):
         if text:
             search[v[0]] = text
 
-# 取得できたチャンネルが少なすぎるときは、YouTube側に弾かれた可能性が高いので上書きしない
-if len(ids) < len(channels) * 0.8:
-    raise SystemExit("取得できたチャンネルが %d/%d しかないため、videos.js を更新しません" % (len(ids), len(channels)))
+# 新しく取れたチャンネルがほとんど無いときは、今回は何も書きかえずに終わる（失敗扱いにはしない。次の回でまた試す）
+if fresh < len(channels) * 0.05 or len(ids) < len(channels) * 0.8:
+    print("今回はYouTubeからほとんど取れなかったので、一覧を更新しません（新しく取れた %d／前回のまま %d／全 %d チャンネル）" % (fresh, len(reused), len(channels)))
+    raise SystemExit(0)
 
 with open(os.path.join(ROOT, "videos.js"), "w", encoding="utf-8") as f:
     f.write("// tools/gen_videos.py が作るファイル。手で編集しない。\n")
@@ -176,4 +197,4 @@ with open(os.path.join(ROOT, "search.js"), "w", encoding="utf-8") as f:
     f.write("window.SEARCH = {\n" + ",\n".join(json.dumps(k) + ":" + json.dumps(v, ensure_ascii=False) for k, v in search.items()) + "\n};\n")
 print("チャンネル", len(channels), "取得できた", len(ids), "動画", len(videos), "ショート", sum(v[4] for v in videos))
 print("除外ワードで外した動画:", dropped, "／再生できないので外した動画:", blocked, "（今回調べた数", len(todo), "）")
-print("取得失敗:", failed)
+print("新しく取れた:", fresh, "／前回の一覧をそのまま使った:", len(reused), "／取得失敗:", failed)
